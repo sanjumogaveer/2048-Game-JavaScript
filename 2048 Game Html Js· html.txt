@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>2048 - JavaScript Implementation</title>
+  <style>
+    :root{
+      --bg:#faf8ef;
+      --board:#bbada0;
+      --tile-bg:#cdc1b4;
+      --text:#776e65;
+      --accent:#f65e3b;
+      --size: 4; /* default board size shown for CSS only */
+    }
+    *{box-sizing:border-box}
+    body{font-family:Inter, system-ui, Arial; background:var(--bg); margin:0; display:flex; align-items:center; justify-content:center; height:100vh}
+    .game{
+      width:min(540px,96vw);
+      background:linear-gradient(180deg,#f9f6f2 0%,#f7f4ef 100%);
+      padding:18px; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,0.12);
+    }
+    .header{display:flex; align-items:center; justify-content:space-between; margin-bottom:14px}
+    .title{font-size:22px; font-weight:700; color:#776e65}
+    .controls{display:flex; gap:10px; align-items:center}
+    .score{background:#eee; padding:8px 12px; border-radius:6px; font-weight:700}
+    .btn{background:var(--accent); color:#fff; border:none; padding:8px 12px; border-radius:6px; cursor:pointer}
+    .btn.secondary{background:#8f7a66}
+
+    .board-wrap{padding:10px; background:var(--board); border-radius:6px}
+    .board{display:grid; gap:10px; background:transparent; padding:12px; border-radius:6px}
+
+    /* Tiles */
+    .cell{height:calc((min(540px,96vw) - 80px) / var(--size) - 10px); display:flex; align-items:center; justify-content:center; border-radius:6px; font-weight:700; font-size:24px; color:var(--text)}
+    .tile-0{background:var(--tile-bg);}
+    .tile-2{background:#eee4da}
+    .tile-4{background:#ede0c8}
+    .tile-8{background:#f2b179; color:#fff}
+    .tile-16{background:#f59563; color:#fff}
+    .tile-32{background:#f67c5f; color:#fff}
+    .tile-64{background:#f65e3b; color:#fff}
+    .tile-128{background:#edcf72; color:#fff; font-size:20px}
+    .tile-256{background:#edcc61; color:#fff; font-size:20px}
+    .tile-512{background:#edc850; color:#fff; font-size:18px}
+    .tile-1024{background:#edc53f; color:#fff; font-size:18px}
+    .tile-2048{background:#edc22e; color:#fff; font-size:18px}
+    .overlay{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(238,228,218,0.6); border-radius:8px; flex-direction:column}
+    .overlay h2{margin:0 0 8px 0}
+    .meta{display:flex; gap:8px; align-items:center}
+
+    .footer{margin-top:10px; color:#8f7a66; font-size:13px}
+
+    @media (max-width:420px){.cell{font-size:18px}}
+  </style>
+</head>
+<body>
+  <div class="game" role="application" aria-label="2048 game">
+    <div class="header">
+      <div>
+        <div class="title">2048</div>
+        <div style="font-size:12px;color:#9e948a">Combine tiles to reach 2048</div>
+      </div>
+      <div class="controls">
+        <div class="score" id="score">0</div>
+        <button class="btn" id="restart">Restart</button>
+        <button class="btn secondary" id="changeSize">Size: 4</button>
+      </div>
+    </div>
+
+    <div class="board-wrap" id="boardWrap">
+      <div class="board" id="board" style="--size:4"></div>
+      <div id="overlayContainer"></div>
+    </div>
+
+    <div class="footer">Use arrow keys or swipe. Press restart to play again.</div>
+  </div>
+
+  <script>
+  // 2048 - Single-file HTML/CSS/JS
+  // Functional-style, modular, configurable board size
+
+  (function(){
+    // --- configuration ---
+    let BOARD_SIZE = 4; // default. Can be changed by user control.
+    const START_TILES = 2;
+    const PROBABILITY_4 = 0.1; // 10% chance to spawn a 4
+
+    // --- state ---
+    let board = [];
+    let score = 0;
+    let gameOver = false;
+    let gameWon = false;
+
+    // --- DOM references ---
+    const boardEl = document.getElementById('board');
+    const scoreEl = document.getElementById('score');
+    const restartBtn = document.getElementById('restart');
+    const changeSizeBtn = document.getElementById('changeSize');
+    const overlayContainer = document.getElementById('overlayContainer');
+
+    // --- Utility (pure) functions ---
+    const range = n => Array.from({length:n}, (_,i)=>i);
+
+    // Create empty board (pure)
+    const emptyBoard = size => range(size).map(()=>range(size).map(()=>0));
+
+    // Random integer in [0,n)
+    const randInt = n => Math.floor(Math.random()*n);
+
+    // Choose random empty cell and place tile; returns new board (pure-ish)
+    function addRandomTile(boardIn){
+      const size = boardIn.length;
+      const empties = [];
+      boardIn.forEach((row,r)=>row.forEach((v,c)=>{ if(v===0) empties.push([r,c]); }));
+      if(empties.length===0) return boardIn;
+      const [r,c] = empties[randInt(empties.length)];
+      const tile = Math.random() < PROBABILITY_4 ? 4 : 2;
+      const newBoard = boardIn.map((row)=>row.slice());
+      newBoard[r][c] = tile;
+      return newBoard;
+    }
+
+    // Add N random tiles
+    const addNRandomTiles = (boardIn,n)=>{
+      let b = boardIn.map(r=>r.slice());
+      for(let i=0;i<n;i++) b = addRandomTile(b);
+      return b;
+    }
+
+    // Check moves available
+    function movesAvailable(boardIn){
+      const size = boardIn.length;
+      // any zero?
+      for(let r=0;r<size;r++) for(let c=0;c<size;c++) if(boardIn[r][c]===0) return true;
+      // any adjacent equal?
+      for(let r=0;r<size;r++) for(let c=0;c<size;c++){
+        const v = boardIn[r][c];
+        if(r+1<size && boardIn[r+1][c]===v) return true;
+        if(c+1<size && boardIn[r][c+1]===v) return true;
+      }
+      return false;
+    }
+
+    // Sliding helpers (pure). We'll implement moveLeft, then rotate for other directions.
+
+    // Collapse a single row to the left: compress -> merge -> compress
+    // returns {newRow, gainedScore, moved}
+    function collapseRowLeft(row){
+      const filtered = row.filter(v=>v!==0);
+      const newRow = [];
+      let gained = 0;
+      let moved = false;
+      for(let i=0;i<filtered.length;i++){
+        if(filtered[i] === filtered[i+1]){
+          const sum = filtered[i]*2;
+          newRow.push(sum);
+          gained += sum;
+          i++; // skip next
+          moved = moved || true;
+        } else {
+          newRow.push(filtered[i]);
+        }
+      }
+      while(newRow.length < row.length) newRow.push(0);
+      // moved detection: compare values
+      for(let i=0;i<row.length;i++) if(row[i] !== newRow[i]) { moved = true; break; }
+      return {newRow, gainedScore: gained, moved};
+    }
+
+    // rotate board clockwise k times (pure)
+    function rotateClockwise(boardIn, times=1){
+      let b = boardIn.map(r=>r.slice());
+      const n = b.length;
+      for(let t=0;t<times;t++){
+        const nb = emptyBoard(n);
+        for(let r=0;r<n;r++) for(let c=0;c<n;c++) nb[c][n-1-r] = b[r][c];
+        b = nb;
+      }
+      return b;
+    }
+
+    // moveLeft on board (pure)
+    function moveLeft(boardIn){
+      const b = boardIn.map(r=>r.slice());
+      let moved = false;
+      let gained = 0;
+      const next = b.map(row=>{
+        const res = collapseRowLeft(row);
+        if(res.moved) moved = true;
+        gained += res.gainedScore;
+        return res.newRow;
+      });
+      return {board: next, moved, gained};
+    }
+
+    // move in direction: 'left','right','up','down'
+    function move(boardIn, dir){
+      // use rotations to re-use moveLeft
+      const n = boardIn.length;
+      let rotatedTimes = 0;
+      if(dir === 'up') rotatedTimes = 1; // rotate 90 CW -> up becomes left
+      if(dir === 'right') rotatedTimes = 2; // 180
+      if(dir === 'down') rotatedTimes = 3; // 270
+      let rotated = rotateClockwise(boardIn, rotatedTimes);
+      const {board: afterLeft, moved, gained} = moveLeft(rotated);
+      const restored = rotateClockwise(afterLeft, (4-rotatedTimes)%4);
+      return {board: restored, moved, gained};
+    }
+
+    // --- Rendering ---
+    function render(){
+      // set CSS variable for grid size
+      boardEl.style.setProperty('--size', BOARD_SIZE);
+      boardEl.innerHTML = '';
+      boardEl.style.gridTemplateColumns = `repeat(${BOARD_SIZE}, 1fr)`;
+      boardEl.style.gridAutoRows = '1fr';
+      for(let r=0;r<BOARD_SIZE;r++){
+        for(let c=0;c<BOARD_SIZE;c++){
+          const v = board[r][c];
+          const cell = document.createElement('div');
+          cell.className = 'cell ' + `tile-${v}`.replace(/0$/,'-0');
+          // fix class for 0 -> tile-0
+          if(v===0) cell.className = 'cell tile-0';
+          cell.textContent = v===0 ? '' : v;
+          boardEl.appendChild(cell);
+        }
+      }
+      scoreEl.textContent = score;
+    }
+
+    // --- Game control ---
+    function startNewGame(size=4){
+      BOARD_SIZE = size;
+      board = emptyBoard(BOARD_SIZE);
+      score = 0;
+      gameOver = false;
+      gameWon = false;
+      // add start tiles
+      board = addNRandomTiles(board, START_TILES);
+      updateSizeButton();
+      clearOverlay();
+      render();
+    }
+
+    function updateSizeButton(){
+      changeSizeBtn.textContent = 'Size: ' + BOARD_SIZE;
+      // also update :root var for css sizing
+      document.documentElement.style.setProperty('--size', BOARD_SIZE);
+    }
+
+    function showOverlay(type){
+      overlayContainer.innerHTML = '';
+      const overlay = document.createElement('div');
+      overlay.className = 'overlay';
+      const h = document.createElement('h2');
+      if(type==='win'){
+        h.textContent = 'You win!';
+      } else {
+        h.textContent = 'Game over';
+      }
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const s = document.createElement('div'); s.textContent = 'Score: ' + score;
+      const r = document.createElement('button'); r.className='btn'; r.textContent='Restart';
+      r.onclick = ()=> startNewGame(BOARD_SIZE);
+      meta.appendChild(s); meta.appendChild(r);
+      overlay.appendChild(h); overlay.appendChild(meta);
+      overlayContainer.appendChild(overlay);
+    }
+
+    function clearOverlay(){ overlayContainer.innerHTML = ''; }
+
+    // Attempt move and update state
+    function attemptMove(direction){
+      if(gameOver) return;
+      const {board: newBoard, moved, gained} = move(board, direction);
+      if(!moved) return; // invalid move
+      board = newBoard;
+      score += gained;
+      // add random tile
+      board = addRandomTile(board);
+      render();
+      // check win
+      if(!gameWon && board.some(row=>row.some(v=>v===2048))){ gameWon = true; showOverlay('win'); }
+      // check lose
+      if(!movesAvailable(board)){
+        gameOver = true; showOverlay('lose');
+      }
+    }
+
+    // --- Input handlers ---
+    document.addEventListener('keydown', (e)=>{
+      if(e.key.startsWith('Arrow')){
+        e.preventDefault();
+        const map = {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down'};
+        attemptMove(map[e.key]);
+      }
+      // convenience: r restart
+      if(e.key === 'r' || e.key === 'R') startNewGame(BOARD_SIZE);
+    });
+
+    // Swipe support
+    (function enableSwipe(){
+      let startX=0, startY=0, endX=0, endY=0;
+      const threshold = 20; // px
+      const el = document.querySelector('.game');
+      el.addEventListener('touchstart', e=>{
+        const t = e.touches[0]; startX = t.clientX; startY = t.clientY;
+      }, {passive:true});
+      el.addEventListener('touchmove', e=>{ const t=e.touches[0]; endX=t.clientX; endY=t.clientY; }, {passive:true});
+      el.addEventListener('touchend', e=>{
+        const dx = endX - startX; const dy = endY - startY;
+        if(Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+        if(Math.abs(dx) > Math.abs(dy)){
+          attemptMove(dx>0 ? 'right' : 'left');
+        } else {
+          attemptMove(dy>0 ? 'down' : 'up');
+        }
+      });
+    })();
+
+    // --- Controls ---
+    restartBtn.addEventListener('click', ()=> startNewGame(BOARD_SIZE));
+    changeSizeBtn.addEventListener('click', ()=>{
+      // cycle through common sizes 3..6
+      const next = BOARD_SIZE >= 6 ? 3 : BOARD_SIZE + 1;
+      startNewGame(next);
+    });
+
+    // Start
+    startNewGame(BOARD_SIZE);
+
+    // Expose some helper to console for debugging
+    window._2048 = {
+      getBoard: ()=>board.map(r=>r.slice()),
+      setSize: s=> startNewGame(s),
+      restart: ()=> startNewGame(BOARD_SIZE),
+    };
+
+  })();
+  </script>
+</body>
+</html>
